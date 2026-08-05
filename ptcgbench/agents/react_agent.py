@@ -6,6 +6,7 @@ Each step produces a reasoning trace before selecting an action.
 
 from __future__ import annotations
 
+import json
 import logging
 import random
 from pathlib import Path
@@ -168,6 +169,17 @@ class ReActAgent(BaseAgent):
             observation.model_dump(exclude_none=True, exclude_defaults=True, exclude=_OBS_EXCLUDE)
         )
 
+    def _reject_tool_call(self, tool_call_id: str, problem: str, hint: str, attempt: int) -> None:
+        """Answer a tool call we could not honour. Every tool call needs a reply,
+        or the next request is malformed."""
+        self._messages.append(
+            {
+                "role": "tool",
+                "tool_call_id": tool_call_id,
+                "content": f"{problem}\nAttempt {attempt}/{self.max_retries}. {hint}",
+            }
+        )
+
     def _truncate_history(self) -> None:
         """Keep conversation within max_messages, preserving the system prompt."""
         while len(self._messages) > self.max_messages:
@@ -239,7 +251,18 @@ class ReActAgent(BaseAgent):
 
             action_to_return: Action | None = None
             for tool_call in message.tool_calls:
-                tool_name, arguments = parse_tool_call_arguments(tool_call)
+                try:
+                    tool_name, arguments = parse_tool_call_arguments(tool_call)
+                except json.JSONDecodeError:
+                    # Models occasionally emit arguments that are not valid JSON.
+                    attempt += 1
+                    self._reject_tool_call(
+                        tool_call.id,
+                        "Could not parse the tool arguments as JSON.",
+                        "Call the tool again with valid JSON arguments.",
+                        attempt,
+                    )
+                    continue
 
                 # Query tools — fetch info, then continue the ReAct loop
                 if is_general_tool(tool_name):
@@ -279,17 +302,22 @@ class ReActAgent(BaseAgent):
                     else:
                         # Failed match — give correction feedback
                         attempt += 1
-                        self._messages.append(
-                            {
-                                "role": "tool",
-                                "tool_call_id": tool_call.id,
-                                "content": (
-                                    f"Action failed: {result.reason}\n"
-                                    f"Attempt {attempt}/{self.max_retries}. "
-                                    "Try a different action."
-                                ),
-                            }
+                        self._reject_tool_call(
+                            tool_call.id,
+                            f"Action failed: {result.reason}",
+                            "Try a different action.",
+                            attempt,
                         )
+                    continue
+
+                logger.warning("ReAct agent called unknown tool %r", tool_name)
+                attempt += 1
+                self._reject_tool_call(
+                    tool_call.id,
+                    f"Unknown tool: {tool_name}",
+                    "Use one of the provided tools.",
+                    attempt,
+                )
 
             if action_to_return is not None:
                 return action_to_return

@@ -6,6 +6,14 @@ import { preloadCardImagesByName, preloadCardImagesForState } from '../services/
 
 let cardImagesLoadPromise: Promise<void> | null = null;
 
+/** Which side(s) an agent controls. 'both' is AI vs AI — the human just watches. */
+export type AgentPlayer = 'player1' | 'player2' | 'both';
+
+/** True when an agent, rather than the human, controls the given player. */
+export function isAgentControlled(agentPlayer: AgentPlayer, player: 'player1' | 'player2' | null): boolean {
+  return player !== null && (agentPlayer === 'both' || player === agentPlayer);
+}
+
 function preloadGameImages(data: {
   state?: GameState | null;
   chooseCardPrompt?: ChooseCardPrompt | null;
@@ -32,7 +40,7 @@ interface GameStore {
 
   // Agent mode
   vsAgent: boolean;
-  agentPlayer: 'player1' | 'player2';
+  agentPlayer: AgentPlayer;
   agentType: string | null;
   agentModel: string | null;
   isAgentThinking: boolean;
@@ -73,7 +81,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       const data = await api.createGame(config);
       await imagesPromise;
       const newTurn = data.turn?.toLowerCase() as 'player1' | 'player2' | null;
-      const agentPlayer = (data.agentPlayer?.toLowerCase() ?? config.agentPlayer ?? 'player2') as 'player1' | 'player2';
+      const agentPlayer = (data.agentPlayer?.toLowerCase() ?? config.agentPlayer ?? 'player2') as AgentPlayer;
       const vsAgent = data.vsAgent ?? false;
 
       set({
@@ -95,7 +103,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       preloadGameImages(data);
 
       // If agent goes first, trigger agent steps immediately
-      if (vsAgent && !data.done && newTurn === agentPlayer) {
+      if (vsAgent && !data.done && isAgentControlled(agentPlayer, newTurn)) {
         get().agentStep();
       }
     } catch (error) {
@@ -146,7 +154,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
       // Trigger agent if it's now the agent's turn
       const { vsAgent, agentPlayer } = get();
-      if (vsAgent && !data.done && newTurn === agentPlayer) {
+      if (vsAgent && !data.done && isAgentControlled(agentPlayer, newTurn)) {
         get().agentStep();
       }
     } catch (error) {
@@ -159,22 +167,25 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const { gameId, vsAgent, agentPlayer } = get();
     if (!gameId || !vsAgent) return;
 
-    set({ isAgentThinking: true });
+    set({ isAgentThinking: true, error: null });
     try {
       // Loop until it's no longer the agent's turn or game is over
       let keepGoing = true;
       while (keepGoing) {
         const data = await api.agentStep(gameId);
+        // The backend reports refusals in-band (200 + {error}); without this the
+        // loop would just stop and leave the board waiting on the agent forever.
+        if (data.error) throw new Error(data.error);
         const newTurn = data.turn?.toLowerCase() as 'player1' | 'player2' | null;
 
-        // Build log entry for agent's action
-        const { gameLog, state } = get();
+        // Build log entry for agent's action — `turn` is still the acting player here
+        const { gameLog, state, turn } = get();
         const takenAction = data.actionTaken;
         const newEntry: LogEntry = {
           id: gameLog.length,
           timestep: state?.timestep ?? 0,
           turn_number: state?.turn_number ?? 0,
-          player: agentPlayer,
+          player: turn ?? 'player1',
           actionType: takenAction?.actionType ?? 'Unknown',
           source: takenAction?.source,
           target: takenAction?.target,
@@ -196,10 +207,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
         });
         preloadGameImages(data);
 
-        keepGoing = !data.done && newTurn === agentPlayer;
+        keepGoing = !data.done && isAgentControlled(agentPlayer, newTurn);
       }
     } catch (error) {
-      set({ error: 'Agent failed to take action' });
+      set({ error: error instanceof Error ? error.message : 'Agent failed to take action' });
       console.error(error);
     } finally {
       set({ isAgentThinking: false });

@@ -159,6 +159,15 @@ LLM agents use the environment variable for their model provider:
 | DashScope | `DASHSCOPE_API_KEY` |
 | MiniMax | `MINIMAX_API_KEY` |
 
+The `gptoss` model needs no key: it targets a local TinyDwarfStar `gptoss-server`, which serves gpt-oss over the same OpenAI chat-completions API with native tool calling. Start it first and leave it running:
+
+```bash
+# In the TinyDwarfStar checkout.
+make && build/gptoss-server --model /path/to/gpt-oss-20b-mxfp4.gguf --port 8080 --ctx 16384
+```
+
+Set `TDS_BASE_URL` to point somewhere else (default `http://127.0.0.1:8080/v1`). In the web UI, pick the ReAct agent with the `gpt-oss (local)` model; the "AI vs AI" mode runs it on both sides, so each player gets its own deck and you watch the game play itself out.
+
 Weave tracing is initialized during evaluations; configure Weave/W&B credentials only if you want remote trace persistence.
 
 ## Data and Cache Files

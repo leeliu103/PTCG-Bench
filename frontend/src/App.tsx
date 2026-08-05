@@ -32,9 +32,9 @@ function App() {
     setShowDeckModal(true);
   };
 
-  const handleStartBattle = (deck1?: string, deck2?: string, agent?: string, agentModel?: string) => {
+  const handleStartBattle = (deck1?: string, deck2?: string, agent?: string, agentModel?: string, agentPlayer?: string) => {
     setShowDeckModal(false);
-    createGame({ deck1, deck2, seed: Math.floor(Math.random() * 10000), agent, agentPlayer: 'player2', agentModel });
+    createGame({ deck1, deck2, seed: Math.floor(Math.random() * 10000), agent, agentPlayer: agentPlayer ?? 'player2', agentModel });
   };
 
   useEffect(() => { loadCardImages(); }, [loadCardImages]);
@@ -121,7 +121,7 @@ function App() {
         </h2>
         {winner && (
           <p className="text-sm text-slate-400 mb-6">
-            {winner === 'player1' ? 'Player 1 (You)' : 'Player 2'} has taken all prize cards.
+            {winner === 'player1' ? 'Player 1' : 'Player 2'} has taken all prize cards.
           </p>
         )}
         <div className="flex flex-col gap-2 mt-6">

@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { useGameStore } from '../stores/gameStore';
+import { isAgentControlled, useGameStore } from '../stores/gameStore';
 
 interface SelectableCardProps {
   cardName: string;
@@ -61,7 +61,7 @@ export default function CardSelectionOverlay() {
   useEffect(() => { setSelectedCards([]); }, [chooseCardPrompt]);
 
   const sourceName = chooseCardPrompt?.source ?? '';
-  const isAgentChoosing = vsAgent && turn === agentPlayer;
+  const isAgentChoosing = vsAgent && isAgentControlled(agentPlayer, turn);
   if (!isChoosingCard || !chooseCardPrompt || isAgentChoosing) return null;
 
   const { minCnt, maxCnt, candidates, tips, hidden } = chooseCardPrompt;

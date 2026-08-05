@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Card, TrainerCard } from '../types/game';
-import { useGameStore } from '../stores/gameStore';
+import { isAgentControlled, useGameStore } from '../stores/gameStore';
 import { useDragStore, MatchedAction } from '../stores/dragStore';
 import PlayerArea from './PlayerArea';
 
@@ -23,11 +23,15 @@ function getPlayZoneLabel(matched: MatchedAction[]): string {
 }
 
 export default function GameBoard({ onCardClick }: Props) {
-  const { state, turn, cardImages, executeAction, vsAgent, agentPlayer, agentType } = useGameStore();
+  const { state, turn, cardImages, executeAction, vsAgent, agentPlayer, agentType, isAgentThinking } = useGameStore();
   const { isDragging, matchedActions } = useDragStore();
   const [isOver, setIsOver] = useState(false);
 
   if (!state) return null;
+
+  // Either side can be agent-controlled; in AI vs AI both are.
+  const agentSide = (player: 'player1' | 'player2') => vsAgent && isAgentControlled(agentPlayer, player);
+  const thinkingSide = (player: 'player1' | 'player2') => isAgentThinking && turn === player;
 
   const stadiumCard = state.stadium && state.stadium.length > 0 ? state.stadium[0] : null;
 
@@ -85,8 +89,10 @@ export default function GameBoard({ onCardClick }: Props) {
         playerName="Player 2"
         cardImages={cardImages}
         onCardClick={onCardClick}
-        isAgent={vsAgent && agentPlayer === 'player2'}
-        agentType={vsAgent && agentPlayer === 'player2' ? agentType : null}
+        isAgent={agentSide('player2')}
+        agentType={agentSide('player2') ? agentType : null}
+        isThinking={thinkingSide('player2')}
+        revealHand={agentSide('player1')}
       />
 
       {/* Stadium divider */}
@@ -119,6 +125,9 @@ export default function GameBoard({ onCardClick }: Props) {
         playerName="Player 1"
         cardImages={cardImages}
         onCardClick={onCardClick}
+        isAgent={agentSide('player1')}
+        agentType={agentSide('player1') ? agentType : null}
+        isThinking={thinkingSide('player1')}
       />
     </div>
   );

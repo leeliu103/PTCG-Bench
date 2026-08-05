@@ -20,6 +20,9 @@ logger = logging.getLogger(__name__)
 
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 
+# Local TinyDwarfStar server (build/gptoss-server): OpenAI-compatible, no API key.
+TDS_BASE_URL = os.getenv("TDS_BASE_URL", "http://127.0.0.1:8080/v1")
+
 OPENROUTER_BACKBONE_MODELS = (
     "openai/gpt-5.5",
     "openai/gpt-5.4",
@@ -60,6 +63,10 @@ _RETRYABLE_ERRORS = (
 )
 
 MODEL_CONFIGS: dict[str, dict[str, str]] = {
+    "gptoss": {
+        "base_url": TDS_BASE_URL,
+        "api_key": "tinydwarfstar",  # ignored by the server, but the SDK requires one
+    },
     "deepseek-chat": {
         "base_url": "https://api.deepseek.com",
         "api_key": os.getenv("DEEPSEEK_API_KEY", ""),

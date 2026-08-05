@@ -59,7 +59,7 @@ class GameConfig(BaseModel):
     deck2: Optional[str] = None
     seed: int = 422
     agent: Optional[str] = None  # "random" | "charizard_heuristic" | "skillevolving" | None
-    agent_player: str = "player2"  # which player the agent controls
+    agent_player: str = "player2"  # "player1" | "player2" | "both" (AI vs AI)
     agent_model: Optional[str] = None  # model string for LLM agent
 
 
@@ -113,14 +113,14 @@ def serialize_prompt(prompt) -> Optional[Dict[str, Any]]:
 
 
 def _finalize_game_if_done(game: Dict) -> None:
-    """Save replay into agent's battle record when a game finishes."""
+    """Save replay into every agent's battle record when a game finishes."""
     env = game["env"]
-    agent = game.get("agent")
-    if env.recorder is None or agent is None:
+    if env.recorder is None:
         return
-    br = getattr(agent, "_battle_record", None)
-    if br is not None:
-        br.save_replay(env.recorder.file_path)
+    for agent in game.get("agents", {}).values():
+        br = getattr(agent, "_battle_record", None)
+        if br is not None:
+            br.save_replay(env.recorder.file_path)
 
 
 @app.get("/")
@@ -158,9 +158,9 @@ async def list_agents():
     """List available agent types"""
     has_openrouter = bool(os.environ.get("OPENROUTER_API_KEY"))
     has_deepseek = bool(os.environ.get("DEEPSEEK_API_KEY"))
-    llm_available = has_openrouter or has_deepseek
 
-    react_models = []
+    # The local TinyDwarfStar server needs no API key, so it is always offered.
+    react_models = [{"id": "gptoss", "name": "gpt-oss (local)", "provider": "TinyDwarfStar"}]
     if has_openrouter:
         react_models += [
             {"id": "openai/gpt-5.4", "name": "GPT-5.4", "provider": "OpenAI"},
@@ -185,6 +185,7 @@ async def list_agents():
             {"id": "deepseek-v4-pro", "name": "DeepSeek V4 Pro", "provider": "DeepSeek"},
             {"id": "deepseek-v4-flash", "name": "DeepSeek V4 Flash", "provider": "DeepSeek"},
         ]
+    llm_available = bool(react_models)
 
     agents = [
         {
@@ -333,6 +334,47 @@ async def get_card_image(card_name: str):
     return {"error": "Card not found"}
 
 
+def _build_agent(config: GameConfig):
+    """Instantiate one agent from the game config, or None if no agent is set."""
+    if config.agent == "random":
+        return RandomAgent()
+    if config.agent == "charizard_heuristic":
+        return CharizardHeuristicAgent(seed=config.seed)
+    model = config.agent_model or "deepseek-v4-flash"
+    if config.agent == "react":
+        return ReActAgent(model=model)
+    if config.agent == "skillevolving":
+        from ptcgbench.agents.skill_evolving_agent import SkillEvolvingAgent
+
+        return SkillEvolvingAgent(model=model)
+    return None
+
+
+def _build_agents(config: GameConfig) -> Dict[str, Any]:
+    """Instantiate the game's agents, keyed by the player each one controls.
+    agent_player "both" is AI vs AI: one agent instance per side, each notified
+    of the deck the player it controls is playing."""
+    deck_names = {
+        "player1": AgentProfile.deck_name_from_path(config.deck1) if config.deck1 else "default",
+        "player2": AgentProfile.deck_name_from_path(config.deck2) if config.deck2 else "default",
+    }
+    players = ["player1", "player2"] if config.agent_player == "both" else [config.agent_player]
+    agents: Dict[str, Any] = {}
+    for player in players:
+        agent = _build_agent(config)
+        if agent is None:
+            continue
+        opponent = "player2" if player == "player1" else "player1"
+        if hasattr(agent, "notify_game_start"):
+            agent.notify_game_start(
+                deck_names[player],
+                deck_names[opponent],
+                opponent_name="agent" if opponent in players else "human",
+            )
+        agents[player] = agent
+    return agents
+
+
 @app.post("/api/game/create")
 async def create_game(config: GameConfig):
     """Create a new game instance"""
@@ -344,29 +386,7 @@ async def create_game(config: GameConfig):
     # Initialize game
     obs, reward, done, info = env.reset()
 
-    # Setup agent if configured
-    agent_instance = None
-    if config.agent == "random":
-        agent_instance = RandomAgent()
-    elif config.agent == "charizard_heuristic":
-        agent_instance = CharizardHeuristicAgent(seed=config.seed)
-    elif config.agent == "react":
-        model = config.agent_model or "deepseek-v4-flash"
-        agent_instance = ReActAgent(model=model)
-    elif config.agent == "skillevolving":
-        from ptcgbench.agents.skill_evolving_agent import SkillEvolvingAgent
-
-        model = config.agent_model or "deepseek-v4-flash"
-        agent_instance = SkillEvolvingAgent(model=model)
-
-    # Notify agent of game start with deck info
-    if agent_instance is not None and hasattr(agent_instance, "notify_game_start"):
-        deck1_name = AgentProfile.deck_name_from_path(config.deck1) if config.deck1 else "default"
-        deck2_name = AgentProfile.deck_name_from_path(config.deck2) if config.deck2 else "default"
-        if config.agent_player == "player1":
-            agent_instance.notify_game_start(deck1_name, deck2_name, opponent_name="human")
-        else:
-            agent_instance.notify_game_start(deck2_name, deck1_name, opponent_name="human")
+    agents = _build_agents(config)
 
     # Store game
     games[game_id] = {
@@ -374,8 +394,7 @@ async def create_game(config: GameConfig):
         "state": obs,
         "info": info,
         "config": config.model_dump(),
-        "agent": agent_instance,
-        "agent_player": config.agent_player,
+        "agents": agents,
     }
 
     return {
@@ -386,8 +405,8 @@ async def create_game(config: GameConfig):
         "done": done,
         "isChoosingCard": info.get("is_choosing_card", False),
         "chooseCardPrompt": serialize_prompt(info.get("prompt")),
-        "vsAgent": config.agent is not None,
-        "agentPlayer": config.agent_player if config.agent else None,
+        "vsAgent": bool(agents),
+        "agentPlayer": config.agent_player if agents else None,
         "agentType": config.agent,
         "agentModel": config.agent_model,
     }
@@ -453,14 +472,14 @@ async def execute_action(game_id: str, request: ActionRequest):
 
 @app.post("/api/game/{game_id}/agent-step")
 async def agent_step(game_id: str):
-    """Let the configured agent take one action"""
+    """Let the agent controlling the current turn take one action"""
     if game_id not in games:
         return {"error": "Game not found"}
 
     game = games[game_id]
-    agent = game.get("agent")
+    agent = game.get("agents", {}).get(game["info"]["turn"].name.lower())
     if not agent:
-        return {"error": "No agent configured for this game"}
+        return {"error": "No agent configured for this turn"}
 
     env = game["env"]
     obs = game["state"]

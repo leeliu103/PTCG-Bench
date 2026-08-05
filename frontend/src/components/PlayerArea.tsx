@@ -3,7 +3,7 @@ import { PlayerState, Card, PokemonCard, Action } from '../types/game';
 import CardSlot from './CardSlot';
 import DiscardModal from './DiscardModal';
 import { useDragStore, MatchedAction } from '../stores/dragStore';
-import { useGameStore } from '../stores/gameStore';
+import { isAgentControlled, useGameStore } from '../stores/gameStore';
 
 interface Props {
   player: PlayerState;
@@ -13,6 +13,10 @@ interface Props {
   onCardClick?: (card: Card, imageUrl?: string) => void;
   isAgent?: boolean;
   agentType?: string | null;
+  /** Agent is picking this player's next action. */
+  isThinking?: boolean;
+  /** Start with the opponent's hand face up (nobody is hiding it from a spectator). */
+  revealHand?: boolean;
 }
 
 function ZoneLabel({ children }: { children: React.ReactNode }) {
@@ -255,8 +259,10 @@ function HandZone({ hand, cardImages, onCardClick }: {
 }) {
   const [draggingIdx, setDraggingIdx] = useState<number | null>(null);
   const { isDragging } = useDragStore();
-  const { availableActions, turn } = useGameStore();
-  const isMyTurn = turn === 'player1';
+  const { availableActions, turn, vsAgent, agentPlayer } = useGameStore();
+  // Nothing here is draggable while an agent plays this side (AI vs AI), or the
+  // spectator could drop a card into the game the agents are running.
+  const isMyTurn = turn === 'player1' && !(vsAgent && isAgentControlled(agentPlayer, 'player1'));
 
   const handleDragStart = (e: React.DragEvent<HTMLDivElement>, card: Card, idx: number) => {
     const matched = getMatchedActionsForCard(card, availableActions);
@@ -313,10 +319,11 @@ function HandZone({ hand, cardImages, onCardClick }: {
 }
 
 // ─── Opponent Hand Zone ───────────────────────────────────────────────────────
-function OpponentHandZone({ hand, cardImages, onCardClick }: {
+function OpponentHandZone({ hand, cardImages, onCardClick, defaultRevealed }: {
   hand: Card[]; cardImages: Record<string, string>; onCardClick?: (card: Card, imageUrl?: string) => void;
+  defaultRevealed?: boolean;
 }) {
-  const [revealed, setRevealed] = useState(false);
+  const [revealed, setRevealed] = useState(defaultRevealed ?? false);
   return (
     <div className="border-b border-slate-800/60 px-3 pt-1.5 pb-2 flex-shrink-0 overflow-hidden">
       <div className="relative flex items-center justify-center mb-1">
@@ -365,7 +372,7 @@ function OpponentHandZone({ hand, cardImages, onCardClick }: {
 }
 
 // ─── Main PlayerArea ──────────────────────────────────────────────────────────
-export default function PlayerArea({ player, isOpponent, playerName, cardImages, onCardClick, isAgent, agentType }: Props) {
+export default function PlayerArea({ player, isOpponent, playerName, cardImages, onCardClick, isAgent, agentType, isThinking, revealHand }: Props) {
   const prizeZone = <PrizeZone prize={player.prize} />;
   const benchZone = <BenchZone bench={player.bench} cardImages={cardImages} onCardClick={onCardClick} enableDrop={!isOpponent} />;
   const activeZone = <ActiveZone active={player.active} cardImages={cardImages} onCardClick={onCardClick} enableDrop={!isOpponent} />;
@@ -391,6 +398,12 @@ export default function PlayerArea({ player, isOpponent, playerName, cardImages,
               ? `· ${agentType === 'llm' ? 'LLM Agent' : agentType === 'random' ? 'Random Agent' : 'AI Agent'}`
               : isOpponent ? '· Opponent' : '· You'}
           </span>
+          {isThinking && (
+            <span className="ml-1 flex items-center gap-1 text-[10px] font-medium uppercase tracking-wider text-sky-400 bg-sky-500/10 border border-sky-500/30 rounded px-1.5 py-0.5">
+              <span className="w-1.5 h-1.5 rounded-full bg-sky-400 animate-pulse" />
+              thinking
+            </span>
+          )}
         </span>
         <div className="flex gap-3 text-[11px] text-slate-600 font-mono">
           <span>Hand <span className="text-slate-400">{player.hand.length}</span></span>
@@ -400,7 +413,9 @@ export default function PlayerArea({ player, isOpponent, playerName, cardImages,
         </div>
       </div>
 
-      {isOpponent && <OpponentHandZone hand={player.hand} cardImages={cardImages} onCardClick={onCardClick} />}
+      {isOpponent && (
+        <OpponentHandZone hand={player.hand} cardImages={cardImages} onCardClick={onCardClick} defaultRevealed={revealHand} />
+      )}
 
       <div className="flex-1 min-h-0 flex items-center gap-3 px-3 py-2 overflow-hidden">
         {isOpponent ? (
